@@ -349,8 +349,8 @@
       settings: () => `
         <div class="yt-head"><span class="yt-chip tw-chip">TWITCH</span><span class="page-sub">แชท + ยอดคนดู ไม่ต้องใช้ API key</span></div>
         <div class="field"><label>ชื่อช่อง Twitch</label>
-          <div class="row"><input class="inp" id="tw-q" placeholder="kayleepk" value="${esc(cfg.twitch?.channel || "")}"><button class="btn btn-primary" data-act="tw-connect">${ic("link")}เชื่อมต่อ</button></div>
-          <div class="hint">เช่น kayleepk · @kayleepk · https://twitch.tv/kayleepk — เว้นว่างแล้วกดเชื่อมต่อ = ปิด Twitch</div>
+          <div class="row"><input class="inp" id="tw-q" placeholder="ชื่อผู้ใช้ Twitch" value="${esc(cfg.twitch?.channel || "")}"><button class="btn btn-primary" data-act="tw-connect">${ic("link")}เชื่อมต่อ</button></div>
+          <div class="hint">ใช้ <b>ชื่อผู้ใช้</b> จากลิงก์ช่อง twitch.tv/<b>ชื่อผู้ใช้</b> (ไม่ใช่ชื่อที่แสดง) หรือวางลิงก์ช่องทั้งลิงก์ก็ได้ — เว้นว่างแล้วกดเชื่อมต่อ = ปิด Twitch</div>
         </div>
         <div class="tw-status" id="tw-status"></div>
         <div class="help"><h3>ทำงานอย่างไร</h3><ul>
@@ -468,6 +468,12 @@
         ${F.toggle("ui.scenes.chatting.showGoal", "แสดงหลอดโดเนท")}
         ${F.toggle("ui.scenes.chatting.showTimer", "แสดงนาฬิกาพระจันทร์ (เวลาไทย)")}
         ${F.toggle("ui.scenes.chatting.showBar", "แสดงการ์ด Top / Latest ใต้กล้อง")}
+        <div data-show-if="ui.scenes.chatting.showBar=true">
+          ${F.sec("ช่วงวันที่ของการ์ด Top / Latest")}
+          ${rangeBlock("easydonate.top", "Top Donate")}
+          ${rangeBlock("easydonate.latest", "Latest Donate")}
+          <div class="hint">ใช้ค่าเดียวกับหน้า EasyDonate — มีผลกับทุกซีนที่แสดง Top / Latest</div>
+        </div>
         <div class="btn-row"><button class="btn btn-sm" data-act="reset-scene" data-scene="chatting">คืนค่าเริ่มต้น</button></div>`,
       extras: () => obsHelp(),
     },
@@ -613,7 +619,7 @@
     yt.className = cls(l.state);
     yt.title = l.message || "";
   }
-  const TW_TEXT = { idle: "ยังไม่ได้ตั้งค่า", connecting: "กำลังเชื่อมต่อ…", live: "ไลฟ์อยู่", offline: "เชื่อมต่อแล้ว (ยังไม่ไลฟ์)", error: "ผิดพลาด" };
+  const TW_TEXT = { idle: "ยังไม่ได้ตั้งค่า", connecting: "กำลังเชื่อมต่อ…", live: "ไลฟ์อยู่", offline: "เชื่อมต่อแล้ว (ยังไม่ไลฟ์)", error: "ผิดพลาด — ดูหน้า Twitch" };
   function renderTwitch() {
     const t = Bus.state.twitch || {};
     const chatErr = t.chat === "error";
@@ -624,6 +630,7 @@
     renderLive();
     const box = $("#tw-status");
     if (!box) return;
+    if (t.state === "error") { box.innerHTML = `<div class="tw-error">${ic("x")}<span>${esc(t.message || "เชื่อมต่อ Twitch ไม่สำเร็จ")}</span></div>`; return; }
     if (!t.channel) { box.innerHTML = `<div class="empty-note">${esc(t.message || "ใส่ชื่อช่องแล้วกดเชื่อมต่อ")}</div>`; return; }
     const pill = t.state === "live" ? `<span class="badge-live">LIVE</span>` : t.state === "offline" ? `<span class="badge-past">OFFLINE</span>` : `<span class="badge-up">${esc((t.state || "").toUpperCase())}</span>`;
     box.innerHTML = `
@@ -631,7 +638,7 @@
         ${t.avatar ? `<img class="st-thumb tw-av" src="${esc(t.avatar)}" referrerpolicy="no-referrer">` : `<div class="st-thumb">${ic("twitch", "ic-lg")}</div>`}
         <div class="st-body">
           <div class="st-title">${esc(t.display_name || t.channel)} ${pill}</div>
-          <div class="st-meta"><span>${t.state === "live" ? `${ic("eye", "ic-sm")} ${Number(t.viewers || 0).toLocaleString("en-US")} คน${t.game ? " · " + esc(t.game) : ""}` : "แชทใช้งานได้แม้ยังไม่ไลฟ์"}</span></div>
+          <div class="st-meta"><span>${t.state === "live" ? `${ic("eye", "ic-sm")} ${Number(t.viewers || 0).toLocaleString("en-US")} คน${t.game ? " · " + esc(t.game) : ""}` : t.state === "offline" ? "ยังไม่ไลฟ์ — แชทใช้งานได้ตามปกติ" : ""}</span></div>
           ${t.title ? `<div class="st-meta"><span>${esc(t.title)}</span></div>` : ""}
           <div class="st-meta"><span>แชท: ${t.chat === "connected" ? "เชื่อมต่อแล้ว" : chatErr ? "หลุด — กำลังต่อใหม่" : "กำลังเชื่อมต่อ…"}${t.message ? " · " + esc(t.message) : ""}</span></div>
         </div>

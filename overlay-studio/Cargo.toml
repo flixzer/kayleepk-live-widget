@@ -1,6 +1,6 @@
 [package]
 name = "overlay-studio"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 description = "Starry Night live overlays for OBS — YouTube chat (innertube) + EasyDonate"
 

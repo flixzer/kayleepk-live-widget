@@ -245,7 +245,8 @@ pub fn range_ms(r: &RangeCfg, session_start: i64) -> (Option<i64>, Option<i64>) 
         "week" => (Some(now.timestamp_millis() - 7 * 86_400_000), None),
         "month" => (midnight(now.date_naive().with_day(1).unwrap()), None),
         "session" => (Some(session_start), None),
-        "custom" => (local_ms(&r.start), local_ms(&r.end)),
+        // The picker stops at minutes, so the end minute counts in full.
+        "custom" => (local_ms(&r.start), local_ms(&r.end).map(|e| e + 59_999)),
         _ => (None, None),
     }
 }
@@ -528,6 +529,16 @@ mod tests {
         assert_eq!(top[0]["amount"], 6000.0);
         let list = extract_list(&json!({"histories": [{"id": "a", "donatorName": "x", "amount": 10.1}], "total": 1}));
         assert_eq!(parse_donation(&list[0])["amount"], 10.1);
+    }
+
+    #[test]
+    fn custom_range_includes_the_whole_end_minute() {
+        let r = RangeCfg { preset: "custom".into(), start: "2026-01-03T00:00".into(), end: "2026-12-31T23:59".into(), count: 10 };
+        let (s, e) = range_ms(&r, 0);
+        assert_eq!(s, local_ms("2026-01-03T00:00"));
+        assert_eq!(e.unwrap() + 1, local_ms("2027-01-01T00:00").unwrap());
+        let open = RangeCfg { end: String::new(), ..r };
+        assert_eq!(range_ms(&open, 0).1, None);
     }
 
     #[test]

@@ -15,7 +15,9 @@ const GQL: &str = "https://gql.twitch.tv/gql";
 /// Public client id of the twitch.tv web app (no account or key involved).
 const WEB_CLIENT_ID: &str = "kimne78kx3ncx6brgo4mv6wki5h1ko";
 const IRC_HOST: &str = "irc.chat.twitch.tv";
-const IRC_PORT: u16 = 6667;
+/// Plain IRC ports, tried in order: 6667 is the usual one, 80 gets through networks
+/// that block 6667.
+const IRC_PORTS: [u16; 2] = [6667, 80];
 const INFO_EVERY: Duration = Duration::from_secs(20);
 const RETRY: Duration = Duration::from_secs(8);
 /// Twitch pings about every 5 minutes; silence beyond this means a dead socket.
@@ -49,7 +51,20 @@ pub fn parse_channel(input: &str) -> Option<String> {
 // ---------------------------------------------------------------- GQL (channel + stream info)
 
 /// Channel profile and, when live, viewers / title / category.
-async fn fetch_info(login: &str) -> Res<Value> {
+#[derive(Debug, PartialEq)]
+enum InfoErr {
+    /// Twitch has no user with this login.
+    NotFound,
+    Other(String),
+}
+
+/// Shown when the login does not exist — most often the display name or another
+/// platform's handle was typed instead of the twitch.tv/<login> name.
+fn not_found_message(login: &str) -> String {
+    format!("ไม่พบช่อง Twitch \"{login}\" — ใช้ชื่อผู้ใช้จากลิงก์ twitch.tv/ชื่อ (อาจมี _ เช่น kaylee_pk)")
+}
+
+async fn fetch_info(login: &str) -> Result<Value, InfoErr> {
     let body = json!({
         "query": "query($login: String!) { user(login: $login) { login displayName profileImageURL(width: 70) stream { viewersCount title game { displayName } } } }",
         "variables": { "login": login },
@@ -60,22 +75,20 @@ async fn fetch_info(login: &str) -> Res<Value> {
         .json(&body)
         .send()
         .await
-        .map_err(|e| format!("เชื่อมต่อ Twitch ไม่ได้: {e}"))?;
+        .map_err(|e| InfoErr::Other(format!("เชื่อมต่อ Twitch ไม่ได้: {e}")))?;
     if !r.status().is_success() {
-        return Err(format!("Twitch ตอบกลับ {}", r.status()));
+        return Err(InfoErr::Other(format!("Twitch ตอบกลับ {}", r.status())));
     }
-    let j: Value = r.json().await.map_err(|e| e.to_string())?;
+    let j: Value = r.json().await.map_err(|e| InfoErr::Other(e.to_string()))?;
     if let Some(err) = j["errors"][0]["message"].as_str() {
-        return Err(format!("Twitch GQL: {err}"));
+        return Err(InfoErr::Other(format!("Twitch GQL: {err}")));
     }
     let u = &j["data"]["user"];
     if u.is_null() {
-        return Err(NOT_FOUND.into());
+        return Err(InfoErr::NotFound);
     }
     Ok(info_patch(u))
 }
-
-const NOT_FOUND: &str = "ไม่พบช่อง Twitch นี้";
 
 fn info_patch(u: &Value) -> Value {
     let s = &u["stream"];
@@ -259,12 +272,22 @@ pub fn notice_item(l: &IrcLine) -> Option<Value> {
 
 // ---------------------------------------------------------------- sessions
 
+/// Open the IRC socket, falling back to the next port when one is blocked.
+async fn connect_irc() -> Res<TcpStream> {
+    let mut last = String::new();
+    for port in IRC_PORTS {
+        match tokio::time::timeout(Duration::from_secs(6), TcpStream::connect((IRC_HOST, port))).await {
+            Ok(Ok(s)) => return Ok(s),
+            Ok(Err(e)) => last = format!("พอร์ต {port}: {e}"),
+            Err(_) => last = format!("พอร์ต {port}: หมดเวลา"),
+        }
+    }
+    Err(format!("เชื่อมต่อแชท Twitch ไม่ได้ (อาจถูกไฟร์วอลล์บล็อก) — {last}"))
+}
+
 /// Read the channel's chat until the connection drops.
 async fn run_irc(state: &Shared, login: &str) -> Res<()> {
-    let stream = tokio::time::timeout(Duration::from_secs(10), TcpStream::connect((IRC_HOST, IRC_PORT)))
-        .await
-        .map_err(|_| "เชื่อมต่อแชท Twitch ไม่ทันเวลา".to_string())?
-        .map_err(|e| format!("เชื่อมต่อแชท Twitch ไม่ได้: {e}"))?;
+    let stream = connect_irc().await?;
     let (rd, mut wr) = stream.into_split();
     let nick = format!("justinfan{}", 10000 + chrono::Utc::now().timestamp_subsec_micros() % 80000);
     let hello = format!("CAP REQ :twitch.tv/tags twitch.tv/commands\r\nNICK {nick}\r\nJOIN #{login}\r\n");
@@ -318,7 +341,8 @@ async fn poll_info(state: &Shared, login: &str) {
         tokio::time::sleep(INFO_EVERY).await;
         match fetch_info(login).await {
             Ok(v) => state.patch_twitch(v),
-            Err(e) => state.patch_twitch(json!({"message": e})),
+            Err(InfoErr::NotFound) => state.patch_twitch(json!({"state": "error", "message": not_found_message(login)})),
+            Err(InfoErr::Other(e)) => state.patch_twitch(json!({"message": e})),
         }
     }
 }
@@ -347,7 +371,10 @@ async fn cycle(state: &Shared) {
         return std::future::pending().await;
     }
     let Some(login) = parse_channel(&input) else {
-        state.set_twitch(json!({"state": "error", "message": "ชื่อช่อง Twitch ไม่ถูกต้อง"}));
+        state.set_twitch(json!({
+            "state": "error",
+            "message": format!("ชื่อช่อง Twitch \"{}\" ไม่ถูกต้อง — ใช้ได้เฉพาะ a–z, 0–9 และ _ ไม่มีเว้นวรรค (ดูจากลิงก์ twitch.tv/ชื่อ)", input.trim()),
+        }));
         return std::future::pending().await;
     };
     if prev.as_deref() != Some(login.as_str()) {
@@ -356,13 +383,13 @@ async fn cycle(state: &Shared) {
     state.set_twitch(json!({"state": "connecting", "channel": login, "chat": "connecting", "viewers": null, "message": "กำลังเชื่อมต่อ Twitch…"}));
     match fetch_info(&login).await {
         Ok(v) => state.patch_twitch(v),
-        Err(e) if e == NOT_FOUND => {
-            state.patch_twitch(json!({"state": "error", "chat": "off", "message": e}));
+        Err(InfoErr::NotFound) => {
+            state.patch_twitch(json!({"state": "error", "chat": "off", "message": not_found_message(&login)}));
             tokio::time::sleep(RETRY * 8).await;
             return;
         }
         // info is optional; keep going with the chat
-        Err(e) => state.patch_twitch(json!({"message": e})),
+        Err(InfoErr::Other(e)) => state.patch_twitch(json!({"message": e})),
     }
     let res = tokio::select! {
         r = run_irc(state, &login) => r,

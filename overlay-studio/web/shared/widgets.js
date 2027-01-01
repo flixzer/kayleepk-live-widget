@@ -429,6 +429,13 @@
     Bus.on("hello", () => {
       seed();
       const d = S.donate;
+      // With an API key set, show the real (possibly empty) donation data: made-up
+      // names would look like the chosen date range was being ignored.
+      if (S.config?.easydonate?.connected) {
+        Bus.fire("donate_state", d);
+        if (S.live.viewers == null) { S.live = { ...S.live, state: "live", viewers: 357 }; Bus.fire("live", S.live); }
+        return;
+      }
       const top = d.top?.length ? null : [["Nice dih", 270.07], ["SrBoyCH", 199], ["moonlit", 150], ["Oomehai", 120], ["GetTH", 99], ["kanomkrok", 80], ["Berryy", 59], ["nightowl", 40], ["tonpaan", 29], ["ไอ้ผมแดง", 20]].map(([name, amount], i) => ({ rank: i + 1, name, amount }));
       const latest = d.latest?.length ? null : [{ name: "Nice dih", amount: 270.07, created_at: Date.now() - 120000 }, { name: "SrBoyCH", amount: 99, created_at: Date.now() - 900000 }];
       const fake = {
